@@ -95,7 +95,9 @@ class CorpusTest(unittest.TestCase):
         generated = self.generate('-f', payload, '-F', '777777')
         pages = [page for line in self.decode(generated, 'FLEX_NEXT') if (page := parse_record(line)[1])]
         expected = r'BATTERY 50% C:\new END'
-        self.assertTrue(any(page.content == expected and page.metadata.get('decoder_text') == payload for page in pages))
+        self.assertTrue(
+            any(page.content == expected and page.metadata.get('decoder_text') == payload for page in pages)
+        )
 
     def test_public_flex_fragments_groups_and_network(self):
         audio = self.public_pcm('FLEX_1600_2fsk_P2000_proef_alarm.flac')

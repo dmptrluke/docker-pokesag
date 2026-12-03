@@ -39,21 +39,24 @@ class Persistence(threading.Thread):
             if self.finished.wait(2):
                 return False
 
+    def _connect_at_startup(self, db):
+        deadline = time.monotonic() + DB_CONNECT_WINDOW
+        while not self.finished.is_set():
+            try:
+                db.connect()
+            except Exception as exc:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('database startup connection timed out') from exc
+                log.warning('Waiting for database: %s', exc)
+                self.finished.wait(2)
+            else:
+                break
+        return not self.finished.is_set()
+
     def run(self):
         db = Database()
         try:
-            deadline = time.monotonic() + DB_CONNECT_WINDOW
-            while not self.finished.is_set():
-                try:
-                    db.connect()
-                except Exception as exc:
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError('database startup connection timed out') from exc
-                    log.warning('Waiting for database: %s', exc)
-                    self.finished.wait(2)
-                else:
-                    break
-            if self.finished.is_set():
+            if not self._connect_at_startup(db):
                 return
 
             db.run_migrations()
