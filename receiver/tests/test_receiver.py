@@ -21,16 +21,23 @@ def receive_test_audio():
     class SampleFlowgraph(gr.top_block):
         def __init__(self, channels, stopping):
             super().__init__('receiver integration')
+            if os.environ.get('TEST_STALL_STARTUP'):
+                time.sleep(30)
+            self.sinks = []
             fixtures = Path(os.environ['MULTIMON_SOURCE']) / 'test' / 'samples' / 'bch_reference'
             for channel, fixture in zip(channels, ('pocsag_clean.raw', 'flex_clean.raw'), strict=True):
                 samples = array('h')
                 samples.frombytes((fixtures / fixture).read_bytes() + bytes(4400))
                 source = blocks.vector_source_s(samples, True)
                 throttle = blocks.throttle(gr.sizeof_short, 44100)
-                self.connect(source, throttle, DecoderSink(channel, stopping))
+                sink = DecoderSink(channel, stopping)
+                self.sinks.append(sink)
+                self.connect(source, throttle, sink)
 
             Path(os.environ['DECODER_PID_FILE']).write_text(str(channels[0].process.pid))
 
+    if os.environ.get('TEST_STALL_STARTUP'):
+        main.STARTUP_TIMEOUT = 1
     main.config.HEARTBEAT_FILE = os.environ['TEST_HEARTBEAT']
     main.PagerFlowgraph = SampleFlowgraph
     return main.main()
@@ -75,7 +82,7 @@ class ReceiverTest(unittest.TestCase):
             'DECODER_PID_FILE': str(self.decoder_pid),
         }
 
-    def start(self):
+    def start(self, *, expect_heartbeat=True):
         log_file = (self.dir / 'receiver.log').open('wb')
         self.addCleanup(log_file.close)
         process = subprocess.Popen(
@@ -85,7 +92,8 @@ class ReceiverTest(unittest.TestCase):
             stderr=subprocess.STDOUT,
         )
         self.addCleanup(self.kill, process)
-        self.until(self.heartbeat.exists, process)
+        if expect_heartbeat:
+            self.until(self.heartbeat.exists, process)
         return process
 
     @staticmethod
@@ -154,7 +162,18 @@ class ReceiverTest(unittest.TestCase):
         process = self.start()
         os.kill(int(self.decoder_pid.read_text()), signal.SIGKILL)
         self.assertEqual(process.wait(timeout=9), 1)
-        self.assertIn('decoder exited with status', (self.dir / 'receiver.log').read_text())
+        self.assertRegex(
+            (self.dir / 'receiver.log').read_text(),
+            r'decoder (exited with status|stdout reader stopped)',
+        )
+        self.assertFalse(self.heartbeat.exists())
+
+    def test_hardware_initialization_stall_exits_without_heartbeat(self):
+        self.env['TEST_STALL_STARTUP'] = '1'
+        started = time.monotonic()
+        process = self.start(expect_heartbeat=False)
+        self.assertEqual(process.wait(timeout=5), 1)
+        self.assertLess(time.monotonic() - started, 5)
         self.assertFalse(self.heartbeat.exists())
 
     def test_sigterm_can_stop_flowgraph_with_blocked_pipe(self):

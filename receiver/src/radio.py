@@ -61,6 +61,8 @@ class PagerFlowgraph(gr.top_block):
             config.SAMPLE_RATE,
         )
 
+        # GNU Radio needs the Python gateway objects for the lifetime of the graph.
+        self.decoder_sinks = []
         for cfg, channel in zip(config.CHANNELS, channels, strict=True):
             offset = cfg['offset_hz']
 
@@ -89,6 +91,7 @@ class PagerFlowgraph(gr.top_block):
             f2s = blocks.float_to_short(1, config.AUDIO_SCALE)
 
             sink = DecoderSink(channel, stopping)
+            self.decoder_sinks.append(sink)
 
             self.connect(self.src, xlat, quad, resamp, f2s, sink)
 
