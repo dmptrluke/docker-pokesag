@@ -88,10 +88,6 @@ def _flex_page(record):
         return 'incomplete' if fragment == 'reassembled_partial' else 'fragment', None
     if content_type is None or fragment not in ('complete', 'reassembled'):
         return 'unsupported', None
-    incomplete = ('frag_seq_error', 'reassembly_truncated', 'body_truncated', 'uncorrectable_body_words')
-    if any(record.get(field) for field in incomplete):
-        return 'incomplete', None
-
     baud, address = record.get('baud'), record.get('capcode')
     if type(baud) is not int or baud not in (1600, 3200) or type(address) is not int or address < 1:
         return 'malformed', None
@@ -105,6 +101,8 @@ def _page(record, protocol, baud, address, content_type, payload_key, projected)
     if not isinstance(payload, str):
         return 'malformed', None
     content = payload if content_type == 'binary' else clean(payload)
+    if not content and content_type != 'tone':
+        return 'incomplete', None
     metadata = {key: value for key, value in record.items() if key not in projected and key != payload_key}
     if content != payload:
         metadata['decoder_text'] = payload

@@ -2,7 +2,6 @@
 
 import json
 import logging
-import time
 from datetime import datetime
 
 import psycopg
@@ -17,7 +16,6 @@ log = logging.getLogger('pokesag')
 class Database:
     def __init__(self):
         self._conn = None
-        self._next_connect = 0.0
 
     def connect(self, *, for_inserts=False):
         self._conn = psycopg.connect(
@@ -46,6 +44,17 @@ class Database:
     def prepare_inserts(self):
         self._conn.execute('SET statement_timeout = 10000')
 
+    def ensure_connected(self) -> bool:
+        """Reconnect before attempting an insert; no page has been submitted yet."""
+        if self._conn is not None and not self._conn.closed:
+            return True
+        try:
+            self.connect(for_inserts=True)
+        except psycopg.Error as exc:
+            log.warning('Database reconnect failed (%s, SQLSTATE %s)', type(exc).__name__, exc.sqlstate)
+            return False
+        return True
+
     def store_page(
         self,
         channel: str,
@@ -57,13 +66,8 @@ class Database:
         metadata: dict,
         rx_date: datetime,
     ) -> bool:
-        """Try an insert once. A lost connection can leave its commit status unknown."""
+        """Try an insert once on an established connection; commit status may be unknown on failure."""
         try:
-            if self._conn is None or self._conn.closed:
-                if time.monotonic() < self._next_connect:
-                    return False
-                self._next_connect = time.monotonic() + 2
-                self.connect(for_inserts=True)
             self._conn.execute(
                 """INSERT INTO pages
                    (rx_date, channel, protocol, baud, recipient, content, content_type, metadata)
@@ -73,7 +77,5 @@ class Database:
         except psycopg.Error as exc:
             # PostgreSQL error details can contain decoded page content.
             log.warning('Page insert or connection failed (%s, SQLSTATE %s)', type(exc).__name__, exc.sqlstate)
-            if self._conn is None or self._conn.closed:
-                self._next_connect = time.monotonic() + 2
             return False
         return True

@@ -81,15 +81,27 @@ class RecordsTest(unittest.TestCase):
                     (page.recipient, page.content_type, page.content), ('4297068542', content_type, content)
                 )
 
+    def test_damaged_readable_pages_are_retained(self):
+        for flag in ('frag_seq_error', 'reassembly_truncated', 'uncorrectable_body_words', 'body_truncated'):
+            with self.subTest(flag=flag):
+                kind, page = self.flex(fragment='reassembled', message='READ?BLE', **{flag: 1})
+                self.assertEqual(kind, 'page')
+                self.assertEqual(page.content, 'READ?BLE')
+                self.assertEqual(page.metadata[flag], 1)
+
+    def test_empty_non_tone_and_control_markers(self):
+        self.assertEqual(self.flex(message=' <ETX> '), ('incomplete', None))
+        fields = {'demod_name': 'POCSAG1200', 'address': 100, 'function': 3, 'complete': True}
+        self.assertEqual(self.parse(**fields, alpha='<NUL> <ETX>'), ('incomplete', None))
+        kind, page = self.parse(**fields, alpha='A<US>B<RS>C<GS>D<FS>E')
+        self.assertEqual(kind, 'page')
+        self.assertEqual(page.content, 'A B C D E')
+
     def test_classifies_non_pages_and_invalid_output(self):
         cases = (
             ({'fragment': 'fragment_start'}, 'fragment'),
             ({'fragment': 'fragment_orphan', 'msg_type': 'binary'}, 'fragment'),
             ({'fragment': 'reassembled_partial'}, 'incomplete'),
-            ({'fragment': 'reassembled', 'frag_seq_error': True}, 'incomplete'),
-            ({'fragment': 'reassembled', 'reassembly_truncated': True}, 'incomplete'),
-            ({'uncorrectable_body_words': 1}, 'incomplete'),
-            ({'body_truncated': True}, 'incomplete'),
             ({'addr_type': 'O'}, 'network'),
             ({'addr_type': 'I'}, 'network'),
             ({'msg_type': 'biw_date'}, 'network'),

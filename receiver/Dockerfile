@@ -8,12 +8,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp/multimon-ng
-COPY patches/multimon-ng-structured-output.patch /tmp/multimon-ng-structured-output.patch
+COPY patches/ /tmp/patches/
 RUN git init \
     && git remote add origin https://github.com/EliasOenal/multimon-ng.git \
     && git fetch --depth 1 origin 83761b00d5dd181171b28e8cd2f93b6983fadbc0 \
     && git checkout --detach FETCH_HEAD \
-    && git apply /tmp/multimon-ng-structured-output.patch \
+    && git apply /tmp/patches/multimon-ng-structured-output.patch \
+    && git apply /tmp/patches/multimon-ng-page-corrections.patch \
     && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GEN_NG=OFF \
        -DX11_SUPPORT=OFF -DPULSE_AUDIO_SUPPORT=OFF -DSDL3_SCOPE=OFF \
     && cmake --build build -j"$(nproc)" \

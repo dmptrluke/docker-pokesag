@@ -99,7 +99,8 @@ pruning is disabled. The `DISCARD_SPAM` application filter is still configurable
 Receiver logs count incomplete, unsupported and diagnostic records, database failures
 and queue overflows. Set `MMNG_DUMP_DIR` to capture complete decoder output accepted by
 the queue, including FLEX fragments and network records. Captures may contain private
-message text. The queue drops new records when full. A decoder or sample-flow failure
+message text. Readable damaged pages are retained. During database reconnects the
+queue buffers records and drops new records when full. A decoder or sample-flow failure
 exits the receiver so Compose can restart it.
 
 ## Tooltips

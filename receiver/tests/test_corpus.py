@@ -90,6 +90,13 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual([page.content for page in pages], ['FLEX_NEXT test'] * 3)
         self.assertEqual([page.metadata.get('retransmission') for page in pages], [None, 'duplicate', 'duplicate'])
 
+    def test_flex_json_preserves_literal_text(self):
+        payload = 'BATTERY 50%\n' + r'C:\new' + '\tEND'
+        generated = self.generate('-f', payload, '-F', '777777')
+        pages = [page for line in self.decode(generated, 'FLEX_NEXT') if (page := parse_record(line)[1])]
+        expected = r'BATTERY 50% C:\new END'
+        self.assertTrue(any(page.content == expected and page.metadata.get('decoder_text') == payload for page in pages))
+
     def test_public_flex_fragments_groups_and_network(self):
         audio = self.public_pcm('FLEX_1600_2fsk_P2000_proef_alarm.flac')
         lines = self.decode(audio, 'FLEX_NEXT')
@@ -97,7 +104,15 @@ class CorpusTest(unittest.TestCase):
         kinds = {kind for kind, _ in records}
         self.assertTrue({'fragment', 'diagnostic', 'network', 'page'} <= kinds)
         pages = [page for _, page in records if page]
-        self.assertEqual(len(pages), 35)
+        previously_accepted = [
+            page
+            for page in pages
+            if not any(
+                page.metadata.get(flag)
+                for flag in ('frag_seq_error', 'reassembly_truncated', 'body_truncated', 'uncorrectable_body_words')
+            )
+        ]
+        self.assertEqual(len(previously_accepted), 35)
         self.assertTrue(any(page.metadata.get('group_capcodes') == [1420033, 1420999] for page in pages))
         self.assertTrue(any(page.metadata.get('fragment') == 'reassembled' for page in pages))
         self.assertIn('biw_date', {json.loads(line).get('msg_type') for line in lines})

@@ -28,6 +28,17 @@ class Persistence(threading.Thread):
         self.pending_since = None
         self.counts = Counter()
 
+    def _await_connection(self, db):
+        """Retain the current page during reconnects, without replaying an insert."""
+        while True:
+            self.pending_since = time.monotonic()
+            connected = db.ensure_connected()
+            if connected:
+                return True
+            self.pending_since = None
+            if self.finished.wait(2):
+                return False
+
     def run(self):
         db = Database()
         try:
@@ -77,6 +88,9 @@ class Persistence(threading.Thread):
                     elif config.DISCARD_SPAM and is_spam(page.content, page.content_type):
                         self.counts['spam'] += 1
                     else:
+                        if not self._await_connection(db):
+                            self.counts['db_failed'] += 1
+                            return
                         stored = db.store_page(
                             channel,
                             page.protocol,
