@@ -3,3 +3,6 @@ __pycache__
 .ruff_cache
 .git
 *.md
+
+.venv
+tests

@@ -29,8 +29,7 @@ DB_PORT = _env.int('DB_PORT', 5432)
 DISCARD_SPAM = _env.bool('DISCARD_SPAM', False)
 RTL_DEVICE_SERIAL = _env.str('RTL_DEVICE_SERIAL', '')
 
-# When set, every raw multimon-ng stdout line is appended to
-# {MMNG_DUMP_DIR}/mmng-{channel}.jsonl for parser fixture collection.
+# Capture decoder stdout accepted by the persistence queue, including non-page records.
 MMNG_DUMP_DIR = _env.str('MMNG_DUMP_DIR', '')
 
 CHANNELS_FILE = _env.str('CHANNELS_FILE', '/config/channels.json')
@@ -68,10 +67,15 @@ def _load_config():
         for key in ('name', 'offset_hz', 'protocols'):
             if key not in ch:
                 raise SystemExit(f"Channel {i}: missing required key '{key}' in {CHANNELS_FILE}")
-        if not ch['protocols']:
-            raise SystemExit(f'Channel {i} ({ch["name"]}): protocols list is empty')
-        # Expand protocol lists into multimon-ng -a flags
-        ch['protocols'] = [x for p in ch['protocols'] for x in ('-a', p)]
+        if not isinstance(ch['name'], str) or not ch['name']:
+            raise SystemExit(f'Channel {i}: name must be a non-empty string')
+        protocols = ch['protocols']
+        if not isinstance(protocols, list) or not protocols:
+            raise SystemExit(f'Channel {i} ({ch["name"]}): protocols must be a non-empty list')
+        supported = ('POCSAG512', 'POCSAG1200', 'POCSAG2400', 'FLEX', 'FLEX_NEXT')
+        if any(not isinstance(p, str) or p.upper() not in supported for p in protocols):
+            raise SystemExit(f'Channel {i} ({ch["name"]}): expected protocols from {", ".join(supported)}')
+        ch['protocols'] = list(dict.fromkeys('FLEX_NEXT' if p.upper() == 'FLEX' else p.upper() for p in protocols))
 
     return cfg
 

@@ -1,111 +1,205 @@
 #!/usr/bin/env python3
-"""PokeSAG Receiver entrypoint.
-
-Connects to Postgres, runs schema migrations, spawns one multimon-ng
-subprocess per channel, starts the GNURadio flowgraph feeding audio
-into them, and blocks on the stats loop until SIGINT or SIGTERM.
-"""
+"""Run the receiver. A decoder, reader or radio failure terminates the receiver."""
 
 import contextlib
+import os
 import signal
 import threading
 import time
 from pathlib import Path
+from queue import Queue
 
 import config
-from db.database import Database
-from multimon import MultimonChannel
+from multimon import SAMPLE_TIMEOUT, MultimonChannel
+from persistence import Persistence
 from radio import PagerFlowgraph
 
 log = config.log
+RECORD_QUEUE_SIZE = 512
+STARTUP_TIMEOUT = 300  # Includes existing schema migrations.
+SHUTDOWN_TIMEOUT = 8
+PERSISTENCE_TIMEOUT = 20
+HEARTBEAT_INTERVAL = 10
 
-shutdown_event = threading.Event()
+
+def _watchdog(timeout, channels):
+    """Bound startup/shutdown even if a library call fails to return."""
+
+    def abort():
+        for channel in channels:
+            if channel.process is not None:
+                with contextlib.suppress(OSError):
+                    channel.process.kill()
+        os._exit(1)
+
+    timer = threading.Timer(timeout, abort)
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
-def _sig_handler(_signum, _frame):
-    shutdown_event.set()
+def _stop_decoders(channels):
+    """Close PCM after the flowgraph stops. Give all decoders one shared EOF window."""
+    active = [channel for channel in channels if channel.process is not None]
+    for channel in active:
+        channel.process.stdin.close()
+
+    deadline = time.monotonic() + 1
+    while any(channel.process.poll() is None for channel in active) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    for channel in active:
+        if channel.process.poll() is None:
+            log.warning('Killing decoder that did not exit after EOF [%s]', channel.name)
+            channel.process.kill()
+    for channel in active:
+        channel.process.wait()
+        if channel.reader is not None and channel.reader.ident is not None:
+            channel.reader.join()
+        channel.process.stdout.close()
 
 
-signal.signal(signal.SIGTERM, _sig_handler)
-signal.signal(signal.SIGINT, _sig_handler)
+def _report(channels, writer):
+    overflows = [(channel.name, channel.overflows) for channel in channels if channel.overflows]
+    counts = dict(writer.counts)
+    report = log.warning if overflows or counts.get('malformed') or counts.get('unsupported') else log.info
+    report('Decoder records %s, queue pending=%d, overflow=%s', counts, writer.records.qsize(), overflows)
+
+
+def _await_database(writer, stop_requested):
+    while not stop_requested():
+        if writer.ready.wait(0.2):
+            return not stop_requested()
+        if not writer.is_alive():
+            raise RuntimeError('persistence startup failed') from writer.error
+    return False
+
+
+def _monitor(stop_requested, heartbeat, channels, writer, radio_thread, radio_started, startup):
+    """Check all owners before updating the heartbeat or reporting counters."""
+    next_heartbeat = time.monotonic()
+    next_stats = next_heartbeat
+    first_audio_deadline = None
+    while not stop_requested():
+        if not radio_thread.is_alive():
+            raise RuntimeError('radio flowgraph stopped unexpectedly')
+        if not writer.is_alive():
+            raise RuntimeError('persistence worker stopped unexpectedly') from writer.error
+        now = time.monotonic()
+        pending_since = writer.pending_since
+        if pending_since is not None and now - pending_since >= PERSISTENCE_TIMEOUT:
+            raise RuntimeError('persistence worker stalled')
+
+        for channel in channels:
+            channel.check()
+        if radio_started.is_set():
+            if first_audio_deadline is None:
+                first_audio_deadline = now + SAMPLE_TIMEOUT
+            silent = [channel.name for channel in channels if channel.last_audio is None]
+            if not silent:
+                startup.cancel()
+                if now >= next_heartbeat:
+                    heartbeat.write_text(str(time.time()))
+                    next_heartbeat = now + HEARTBEAT_INTERVAL
+                if now >= next_stats:
+                    _report(channels, writer)
+                    next_stats = now + 60
+            elif now >= first_audio_deadline:
+                raise RuntimeError(f'no initial audio for channels {silent}')
+        time.sleep(0.2)
+
+
+def run_receiver(stop_requested):
+    """Start one decoder per channel and publish a heartbeat only while samples are flowing."""
+    stopping = threading.Event()
+    heartbeat = Path(config.HEARTBEAT_FILE)
+    heartbeat.unlink(missing_ok=True)
+
+    records = Queue(maxsize=RECORD_QUEUE_SIZE)
+    writer = Persistence(records)
+    channels = [MultimonChannel(cfg['name'], cfg['protocols'], records) for cfg in config.CHANNELS]
+    radio = None
+    radio_thread = None
+    radio_started = threading.Event()
+    radio_error = None
+
+    def receive():
+        nonlocal radio, radio_error
+        try:
+            radio = PagerFlowgraph(channels, stopping)
+            if not stopping.is_set():
+                radio.start()
+                radio_started.set()
+                radio.wait()
+        except Exception as exc:
+            radio_error = exc
+
+    log.info('PokeSAG starting with %d channels (startup limit %ds)', len(channels), STARTUP_TIMEOUT)
+    startup = _watchdog(STARTUP_TIMEOUT, channels)
+    try:
+        writer.start()
+        if not _await_database(writer, stop_requested):
+            return
+        for channel in channels:
+            if stop_requested():
+                return
+            channel.start()
+
+        radio_thread = threading.Thread(target=receive, name='radio', daemon=True)
+        radio_thread.start()
+        try:
+            _monitor(stop_requested, heartbeat, channels, writer, radio_thread, radio_started, startup)
+        except RuntimeError:
+            if radio_error is not None:
+                raise RuntimeError('radio flowgraph failed') from radio_error
+            raise
+    finally:
+        startup.cancel()
+        stopping.set()
+        shutdown = _watchdog(SHUTDOWN_TIMEOUT, channels)
+        log.info('PokeSAG stopping (shutdown limit %ds)', SHUTDOWN_TIMEOUT)
+        try:
+            heartbeat.unlink(missing_ok=True)
+            try:
+                if radio_thread is not None and radio_thread.ident is not None:
+                    # A signal during hardware initialization can arrive before start returns.
+                    while radio_thread.is_alive() and not radio_started.wait(0.1):
+                        pass
+                    if radio_started.is_set():
+                        radio.stop()
+                    radio_thread.join()
+            finally:
+                _stop_decoders(channels)
+        finally:
+            writer.finished.set()
+            if writer.ident is not None:
+                writer.join(timeout=2)
+            _report(channels, writer)
+            shutdown.cancel()
+        if writer.is_alive():
+            raise RuntimeError('persistence drain timed out; queued records may be lost')
+        if writer.error is not None:
+            raise RuntimeError('persistence failed') from writer.error
 
 
 def main():
-    log.info('PokeSAG Receiver starting (GNURadio backend)')
-    log.info(
-        'DSP config: centre=%.3f MHz  sdr_rate=%d  channel_rate=%d  audio_rate=%d  demod_gain=%.3f  audio_scale=%.0f',
-        config.CENTER_FREQ / 1e6,
-        config.SAMPLE_RATE,
-        config.CHANNEL_RATE,
-        config.AUDIO_RATE,
-        config.DEMOD_GAIN,
-        config.AUDIO_SCALE,
-    )
-    log.info(
-        'Resample: %d/%d (%.4f)  channels=%d',
-        config.RESAMPLE_UP,
-        config.RESAMPLE_DOWN,
-        config.RESAMPLE_UP / config.RESAMPLE_DOWN,
-        len(config.CHANNELS),
-    )
+    requested = False
 
-    # ---- Wait for database ----
-    db = Database()
-    log.info('Waiting for database...')
-    while not shutdown_event.is_set():
-        try:
-            db.connect()
-            break
-        except Exception as exc:
-            log.warning('DB not ready: %s', exc)
-            shutdown_event.wait(2)
-    if shutdown_event.is_set():
-        return
-    log.info('Connected to database.')
-    db.run_migrations()
-    db.create_tables()
+    def stop(_signum, _frame):
+        nonlocal requested
+        requested = True
 
-    # ---- Start multimon-ng subprocesses ----
-    mms = []
-    channel_fds = []
-    for cfg in config.CHANNELS:
-        mc = MultimonChannel(cfg['name'], cfg['protocols'], db)
-        mc.start()
-        fd = mc.stdin_fd
-        channel_fds.append(fd)
-        mms.append(mc)
-        log.info("multimon-ng for '%s' started, fd=%d", cfg['name'], fd)
+    def stop_requested():
+        return requested
 
-    # ---- Start GNURadio flowgraph ----
-    radio = None
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     try:
-        radio = PagerFlowgraph(channel_fds)
-        log.info('Starting GNURadio flowgraph...')
-        radio.start()
-        log.info('Flowgraph running - waiting for pages...')
-
-        while not shutdown_event.wait(60):
-            for instance in mms:
-                instance.log_stats()
-                if not instance.alive:
-                    log.error('multimon-ng [%s] died, exiting for restart', instance.name)
-                    raise SystemExit(1)
-            with contextlib.suppress(OSError):
-                Path(config.HEARTBEAT_FILE).write_text(str(time.time()))
-
-    except KeyboardInterrupt:
-        log.info('Keyboard interrupt received.')
-    except Exception as exc:
-        log.error('Fatal error: %s', exc, exc_info=True)
-    finally:
-        log.info('Shutting down...')
-        if radio:
-            radio.stop()
-            radio.wait()
-        for instance in mms:
-            instance.stop()
-        log.info('PokeSAG stopped.')
+        run_receiver(stop_requested)
+    except Exception:
+        log.exception('Fatal receiver failure')
+        return 1
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

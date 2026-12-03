@@ -3,6 +3,7 @@ chains, each writing audio into a multimon-ng stdin fd."""
 
 import logging
 
+import numpy
 import osmosdr
 from gnuradio import analog, blocks, fft, gr
 from gnuradio import filter as gr_filter
@@ -11,6 +12,23 @@ from gnuradio.filter import firdes
 import config
 
 log = logging.getLogger('pokesag')
+
+
+class DecoderSink(gr.sync_block):
+    """Deliver PCM to one decoder and stop scheduling the sink on failure."""
+
+    def __init__(self, channel, stopping):
+        super().__init__(name=f'Decoder {channel.name}', in_sig=[numpy.int16], out_sig=None)
+        self.channel = channel
+        self.stopping = stopping
+
+    def work(self, input_items, output_items):
+        try:
+            consumed = self.channel.write_audio(input_items[0], self.stopping)
+        except Exception as exc:
+            self.channel.audio_error = exc
+            return -1
+        return consumed or -1
 
 
 class PagerFlowgraph(gr.top_block):
@@ -22,10 +40,10 @@ class PagerFlowgraph(gr.top_block):
         -> quadrature_demod (FM discriminator)
         -> rational_resampler (50 kHz -> 22050 Hz)
         -> float_to_short (scale to int16)
-        -> file_descriptor_sink (write to multimon-ng stdin)
+        -> DecoderSink (write to multimon-ng stdin)
     """
 
-    def __init__(self, channel_fds):
+    def __init__(self, channels, stopping):
         gr.top_block.__init__(self, 'PokeSAG Receiver')
 
         args = f'rtl={config.RTL_DEVICE_SERIAL}' if config.RTL_DEVICE_SERIAL else 'rtl=0'
@@ -43,8 +61,7 @@ class PagerFlowgraph(gr.top_block):
             config.SAMPLE_RATE,
         )
 
-        for cfg, fd in zip(config.CHANNELS, channel_fds, strict=True):
-            name = cfg['name']
+        for cfg, channel in zip(config.CHANNELS, channels, strict=True):
             offset = cfg['offset_hz']
 
             taps = firdes.low_pass(
@@ -71,16 +88,15 @@ class PagerFlowgraph(gr.top_block):
 
             f2s = blocks.float_to_short(1, config.AUDIO_SCALE)
 
-            sink = blocks.file_descriptor_sink(gr.sizeof_short, fd)
+            sink = DecoderSink(channel, stopping)
 
             self.connect(self.src, xlat, quad, resamp, f2s, sink)
 
             log.info(
-                "Channel '%s': %.3f MHz (offset %+d Hz), fd=%d, demod_gain=%.3f, scale=%.0f",
-                name,
+                "Channel '%s': %.3f MHz (offset %+d Hz), demod_gain=%.3f, scale=%.0f",
+                channel.name,
                 (config.CENTER_FREQ + offset) / 1e6,
                 offset,
-                fd,
                 config.DEMOD_GAIN,
                 config.AUDIO_SCALE,
             )

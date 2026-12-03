@@ -67,17 +67,17 @@ Here is an example configuration for typical New Zealand paging frequencies:
     {
       "name": "NZ 925",
       "offset_hz": 25000,
-      "protocols": ["POCSAG512", "POCSAG1200", "FLEX", "FLEX_NEXT"]
+      "protocols": ["POCSAG512", "POCSAG1200", "FLEX_NEXT"]
     },
     {
       "name": "NZ 950",
       "offset_hz": 50000,
-      "protocols": ["POCSAG512", "POCSAG1200", "FLEX", "FLEX_NEXT"]
+      "protocols": ["POCSAG512", "POCSAG1200", "FLEX_NEXT"]
     },
     {
       "name": "NZ 975",
       "offset_hz": 75000,
-      "protocols": ["POCSAG512", "POCSAG1200", "FLEX", "FLEX_NEXT"]
+      "protocols": ["POCSAG512", "POCSAG1200", "FLEX_NEXT"]
     }
   ]
 }
@@ -86,11 +86,21 @@ Here is an example configuration for typical New Zealand paging frequencies:
 | Field | Description |
 |-------|-------------|
 | `center_freq` | RTL-SDR centre frequency in Hz. |
-| `channels[].name` | Display name for the channel (appears in the `source` column). |
+| `channels[].name` | Display name for the channel (appears in the `channel` column). |
 | `channels[].offset_hz` | Offset in Hz from `center_freq` to the channel frequency. |
-| `channels[].protocols` | List of protocols to decode. Supported: `POCSAG512`, `POCSAG1200`, `POCSAG2400`, `FLEX`, `FLEX_NEXT`. |
+| `channels[].protocols` | Demodulators to enable. Use `POCSAG512`, `POCSAG1200`, `POCSAG2400` or `FLEX_NEXT`. Existing `FLEX` entries select `FLEX_NEXT`. |
 
 The receiver will refuse to start if `channels.json` is missing or invalid.
+
+The receiver stores addressed pages and retains decoder metadata in the existing
+`pages.metadata` column. POCSAG tone-only pages are enabled and upstream heuristic
+pruning is disabled. The `DISCARD_SPAM` application filter is still configurable.
+
+Receiver logs count incomplete, unsupported and diagnostic records, database failures
+and queue overflows. Set `MMNG_DUMP_DIR` to capture complete decoder output accepted by
+the queue, including FLEX fragments and network records. Captures may contain private
+message text. The queue drops new records when full. A decoder or sample-flow failure
+exits the receiver so Compose can restart it.
 
 ## Tooltips
 

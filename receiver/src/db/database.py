@@ -1,8 +1,8 @@
-"""Database connection and page insert."""
+"""Postgres operations for the receiver's single persistence worker."""
 
 import json
 import logging
-import threading
+import time
 from datetime import datetime
 
 import psycopg
@@ -16,29 +16,26 @@ log = logging.getLogger('pokesag')
 
 class Database:
     def __init__(self):
-        self._lock = threading.Lock()
         self._conn = None
+        self._next_connect = 0.0
 
-    # -- connection --------------------------------------------------------
-    def connect(self):
+    def connect(self, *, for_inserts=False):
         self._conn = psycopg.connect(
             host=config.DB_HOST,
             port=config.DB_PORT,
             dbname=config.DB_NAME,
             user=config.DB_USER,
             password=config.DB_PASS,
+            connect_timeout=3,
+            options='-c statement_timeout=10000' if for_inserts else None,
             autocommit=True,
         )
 
-    def _reconnect(self):
-        try:
-            if self._conn and not self._conn.closed:
-                self._conn.close()
-        except Exception:  # noqa: S110
-            pass
-        self.connect()
+    def close(self):
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
 
-    # -- schema ------------------------------------------------------------
     def create_tables(self):
         _create_tables(self._conn)
         log.info('Database tables ready.')
@@ -46,7 +43,9 @@ class Database:
     def run_migrations(self):
         _run_migrations(self._conn)
 
-    # -- insert ------------------------------------------------------------
+    def prepare_inserts(self):
+        self._conn.execute('SET statement_timeout = 10000')
+
     def store_page(
         self,
         channel: str,
@@ -58,34 +57,23 @@ class Database:
         metadata: dict,
         rx_date: datetime,
     ) -> bool:
-        with self._lock:
-            for attempt in range(2):
-                try:
-                    with self._conn.cursor() as cur:
-                        cur.execute(
-                            """INSERT INTO pages
-                               (rx_date, channel, protocol, baud, recipient, content, content_type, metadata)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                            (
-                                rx_date,
-                                channel,
-                                protocol,
-                                baud,
-                                recipient,
-                                content,
-                                content_type,
-                                json.dumps(metadata),
-                            ),
-                        )
-                    return True
-                except Exception as exc:
-                    if attempt == 0:
-                        log.warning('DB insert error (will retry): %s', exc)
-                        try:
-                            self._reconnect()
-                        except Exception as reconn_exc:
-                            log.error('DB reconnect failed: %s', reconn_exc)
-                            return False
-                    else:
-                        log.error('DB insert failed after retry: %s', exc)
-        return False
+        """Try an insert once. A lost connection can leave its commit status unknown."""
+        try:
+            if self._conn is None or self._conn.closed:
+                if time.monotonic() < self._next_connect:
+                    return False
+                self._next_connect = time.monotonic() + 2
+                self.connect(for_inserts=True)
+            self._conn.execute(
+                """INSERT INTO pages
+                   (rx_date, channel, protocol, baud, recipient, content, content_type, metadata)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (rx_date, channel, protocol, baud, recipient, content, content_type, json.dumps(metadata)),
+            )
+        except psycopg.Error as exc:
+            # PostgreSQL error details can contain decoded page content.
+            log.warning('Page insert or connection failed (%s, SQLSTATE %s)', type(exc).__name__, exc.sqlstate)
+            if self._conn is None or self._conn.closed:
+                self._next_connect = time.monotonic() + 2
+            return False
+        return True
