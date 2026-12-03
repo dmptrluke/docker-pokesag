@@ -11,6 +11,7 @@ WORKDIR /tmp
 COPY multimon-ng-output.patch /tmp/multimon-ng-output.patch
 RUN git clone --branch 1.4.1 --depth 1 https://github.com/EliasOenal/multimon-ng.git \
     && cd multimon-ng \
+    && test "$(git rev-parse HEAD)" = 5c33a208d692b4f3fc351a123d82a8f2208054d4 \
     && git apply /tmp/multimon-ng-output.patch \
     && mkdir build \
     && cd build \

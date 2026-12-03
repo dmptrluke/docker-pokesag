@@ -37,6 +37,32 @@ jobs:
       - name: Decoder contract tests
         run: PYTHONPATH=receiver/src python3 -m unittest discover -s receiver/tests -v
 
+  decoder-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Build pinned multimon-ng and output fixtures
+        run: |
+          git clone --branch 1.4.1 --depth 1 https://github.com/EliasOenal/multimon-ng.git /tmp/multimon-ng
+          test "$(git -C /tmp/multimon-ng rev-parse HEAD)" = 5c33a208d692b4f3fc351a123d82a8f2208054d4
+          git -C /tmp/multimon-ng apply "$GITHUB_WORKSPACE/receiver/multimon-ng-output.patch"
+          cmake -S /tmp/multimon-ng -B /tmp/mmng-build -DX11_SUPPORT=OFF -DPULSE_AUDIO_SUPPORT=OFF
+          cmake --build /tmp/mmng-build --parallel 2
+          cc -I/tmp/multimon-ng -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            receiver/tests/upstream/flex_output.c /tmp/multimon-ng/cJSON.c -lm -o /tmp/flex-output
+          cc -I/tmp/multimon-ng -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            receiver/tests/upstream/flex_next_output.c -lm -o /tmp/flex-next-output
+
+      - name: Test generated audio and patched output functions
+        env:
+          PYTHONPATH: receiver/src
+          MMNG_BINARY: /tmp/mmng-build/multimon-ng
+          MMNG_FLEX_FIXTURE: /tmp/flex-output
+          MMNG_FLEX_NEXT_FIXTURE: /tmp/flex-next-output
+        run: python3 -m unittest discover -s receiver/tests -v
+
   build-receiver:
     strategy:
       matrix:

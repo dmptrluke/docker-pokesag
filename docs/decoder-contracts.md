@@ -56,8 +56,16 @@ PYTHONPATH=receiver/src python3 -m unittest discover -s receiver/tests -v
 The fixtures cover decoder families, tone/empty messages, payload delimiters,
 partial addresses, fragments, group messages, binary/unknown payloads,
 malformed records and raw output retention. They verify the parsing contract,
-not RF reception or the C decoder implementation. The Docker build applies
-the patch to the pinned upstream source and compiles it. For full end-to-end
-verification, use known generated or authorized recorded audio with the built
-binary, compare its stdout against expected records, and compare persisted
-rows/metadata against the capture. A reproducible audio corpus remains needed.
+not RF reception or the C decoder implementation. CI also builds the exact upstream commit with the patch and runs:
+- Generated POCSAG audio at 512, 1200 and 2400 baud, with known tone,
+  numeric and alpha pages. The test compares actual executable stdout after
+  parsing to the expected pages.
+- Synthetic FLEX and FLEX_NEXT words through the actual patched output
+  functions, verifying group membership, fragmentation, unknown words and
+  payload delimiters. These are formatter tests, not FLEX RF/demodulation tests.
+
+The Docker build applies the same patch to the pinned upstream source.
+A fuller FLEX audio corpus and persistence-level verification remain needed.
+The executable/formatter tests skip locally if their corresponding
+`MMNG_BINARY`, `MMNG_FLEX_FIXTURE` and `MMNG_FLEX_NEXT_FIXTURE` paths are not set;
+CI sets all three.

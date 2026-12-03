@@ -98,7 +98,7 @@ def _parse_next(match):
             count = re.match(r'^GROUP_COUNT=(\d+)\|', payload)
             if count:
                 number = int(count[1])
-                parts = payload[count.end():].split('|', number)
+                parts = payload[count.end() :].split('|', number)
                 if len(parts) != number + 1:
                     return None
                 members = [_capcode(part) for part in parts[:-1]]
@@ -110,7 +110,7 @@ def _parse_next(match):
                 members = []
                 while (member := re.match(r'^(\d{10})\|', payload)) and _capcode(member[1]) is not None:
                     members.append(_capcode(member[1]))
-                    payload = payload[member.end():]
+                    payload = payload[member.end() :]
                 metadata['group_capcodes'] = members
                 metadata['group_boundary_ambiguous'] = True
         # Upstream doubles percent characters; the original emitted form remains in raw_line.

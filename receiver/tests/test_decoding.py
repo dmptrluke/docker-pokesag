@@ -13,9 +13,7 @@ class DecoderTests(unittest.TestCase):
     def assert_record(self, line, expected, metadata=None):
         page = parse_line(line)
         self.assertIsNotNone(page, line)
-        self.assertEqual(
-            (page.protocol, page.baud, page.recipient, page.content_type, page.content), expected
-        )
+        self.assertEqual((page.protocol, page.baud, page.recipient, page.content_type, page.content), expected)
         self.assertEqual(page.metadata['raw_line'], line)
         for key, value in (metadata or {}).items():
             self.assertEqual(page.metadata[key], value)
@@ -70,8 +68,12 @@ class DecoderTests(unittest.TestCase):
             ('flex_numeric', {'message': '123'}, 'numeric', '123'),
             ('flex_tone_only', {}, 'tone', ''),
             ('flex_tone_only', {'tone': '123', 'tone_long': '45678'}, 'tone', '12345678'),
-            ('flex_unknown', {'message': '12345678 abcdef01', 'words': [305419896, 2882400001]},
-             'unknown', '12345678 abcdef01'),
+            (
+                'flex_unknown',
+                {'message': '12345678 abcdef01', 'words': [305419896, 2882400001]},
+                'unknown',
+                '12345678 abcdef01',
+            ),
         )
         for demod, fields, kind, content in cases:
             with self.subTest(demod=demod, fields=fields):
