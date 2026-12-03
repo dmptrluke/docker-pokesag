@@ -2,7 +2,6 @@
 through the POCSAG/FLEX parsers, and write decoded pages to the database."""
 
 import contextlib
-import json
 import logging
 import os
 import subprocess
@@ -12,8 +11,8 @@ from pathlib import Path
 
 import config
 from db.database import Database
-from decoding import flex, pocsag
 from decoding.page import ParsedPage
+from decoding.stream import parse_line
 from util import is_spam
 
 log = logging.getLogger('pokesag')
@@ -33,6 +32,7 @@ class MultimonChannel:
         self._pages_decoded = 0
         self._pages_dropped = 0
         self._pages_spam = 0
+        self._unparsed_lines = 0
         self._dump_fp = None
 
     def start(self):
@@ -41,8 +41,7 @@ class MultimonChannel:
             '-t',
             'raw',
             '--json',  # structured output for FLEX & POCSAG
-            '-e',  # hide empty POCSAG messages
-            '-u',  # heuristically prune unlikely POCSAG
+            *(['-p'] if config.POCSAG_PARTIAL else []),
             *self._protocols,
             '-',
         ]
@@ -86,8 +85,8 @@ class MultimonChannel:
         if not self._proc or not self._proc.stdout:
             raise RuntimeError('subprocess not started')
         for raw in self._proc.stdout:
-            line = raw.decode('utf-8', errors='replace').strip()
-            if not line:
+            line = raw.decode('utf-8', errors='backslashreplace').rstrip('\r\n')
+            if not line.strip():
                 continue
             if self._dump_fp is not None:
                 self._dump_fp.write(line + '\n')
@@ -103,19 +102,14 @@ class MultimonChannel:
 
     def _handle(self, line: str):
         """Parse one multimon-ng output line and store any resulting page."""
-        page = None
-
         try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            msg = None
-
-        if msg is not None:
-            page = pocsag.parse_json(msg) or flex.parse_json(msg)
-        else:
-            page = flex.parse_text(line) or pocsag.parse_text(line)
+            page = parse_line(line)
+        except (ValueError, TypeError, OverflowError) as exc:
+            log.warning('Invalid decoder record on %s: %s', self.name, type(exc).__name__)
+            page = None
 
         if page is None:
+            self._unparsed_lines += 1
             return
 
         self._store(page)
@@ -158,11 +152,12 @@ class MultimonChannel:
 
     def log_stats(self):
         log.info(
-            'MMNG [%s] %d decoded, %d spam, %d db-failed, pid=%s alive=%s',
+            'MMNG [%s] %d decoded, %d spam, %d db-failed, %d unparsed lines, pid=%s alive=%s',
             self.name,
             self._pages_decoded,
             self._pages_spam,
             self._pages_dropped,
+            self._unparsed_lines,
             self._proc.pid if self._proc else '?',
             self.alive,
         )

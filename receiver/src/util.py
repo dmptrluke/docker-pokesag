@@ -17,7 +17,7 @@ def clean(s: str) -> str:
     whitespace so multiple adjacent markers don't leave ugly gaps.
     """
     s = _RE_CONTROL_MARKER.sub(' ', s)
-    s = ''.join(c if 32 <= ord(c) < 127 else ' ' for c in s)
+    s = ''.join(c if c.isprintable() else ' ' for c in s)
     s = re.sub(r'\s+', ' ', s)
     return s.strip()
 

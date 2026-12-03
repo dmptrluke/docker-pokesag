@@ -1,0 +1,94 @@
+diff --git a/demod_flex.c b/demod_flex.c
+--- a/demod_flex.c
++++ b/demod_flex.c
+@@ -657,8 +657,12 @@
+             cJSON_AddNumberToObject(json_output, "cycle_number", flex->FIW.cycleno);
+             cJSON_AddNumberToObject(json_output, "frame_number", flex->FIW.frameno);
+-            cJSON_AddNumberToObject(json_output, "capcode", flex->Decode.capcode);
+-        }
+-
+-        // Implemented bierviltje code from ticket: https://github.com/EliasOenal/multimon-ng/issues/123# 
++            cJSON_AddNumberToObject(json_output, "capcode", flex->Decode.capcode);
++            cJSON_AddNumberToObject(json_output, "fragment", frag);
++            cJSON_AddBoolToObject(json_output, "continuation", cont != 0);
++            char fragment_string[2] = {frag_flag, '\0'};
++            cJSON_AddStringToObject(json_output, "fragment_flag", fragment_string);
++        }
++
++        // Implemented bierviltje code from ticket: https://github.com/EliasOenal/multimon-ng/issues/123# 
+         if(flex_groupmessage == 1) {
+                 int groupbit = flex->Decode.capcode-2029568;
+@@ -665,10 +669,15 @@
+                 if(groupbit < 0) return;
+ 
+-                int endpoint = flex->GroupHandler.GroupCodes[groupbit][CAPCODES_INDEX];
+-                for(int g = 1; g <= endpoint;g++)
+-                {
+-                        verbprintf(1, "FLEX Group message output: Groupbit: %i Total Capcodes; %i; index %i; Capcode: [%09lld]\n", groupbit, endpoint, g, flex->GroupHandler.GroupCodes[groupbit][g]);
+-                        pt_offset += sprintf(pt_out + pt_offset, " %09lld", flex->GroupHandler.GroupCodes[groupbit][g]);
+-                }
++                int endpoint = flex->GroupHandler.GroupCodes[groupbit][CAPCODES_INDEX];
++                cJSON *group_capcodes = json_mode ? cJSON_AddArrayToObject(json_output, "group_capcodes") : NULL;
++                for(int g = 1; g <= endpoint;g++)
++                {
++                        verbprintf(1, "FLEX Group message output: Groupbit: %i Total Capcodes; %i; index %i; Capcode: [%09lld]\n", groupbit, endpoint, g, flex->GroupHandler.GroupCodes[groupbit][g]);
++                        if (json_mode) {
++                            cJSON_AddItemToArray(group_capcodes, cJSON_CreateNumber(flex->GroupHandler.GroupCodes[groupbit][g]));
++                        } else {
++                            pt_offset += sprintf(pt_out + pt_offset, " %09lld", flex->GroupHandler.GroupCodes[groupbit][g]);
++                        }
++                }
+ 
+                 // reset the value
+@@ -917,14 +926,19 @@
+   }
+ 
+-  int i;
+-  json_temp[0] = '\0';
+-  for (i = mw1; i <= mw2; i++) {
+-    if (!json_mode) {
+-      verbprintf(0, " %08x", phaseptr[i]);
+-    }
+-    else {
+-      strncat(json_temp, (char*)&phaseptr[i], 1);
+-    }
+-  }
++  int i;
++  cJSON *words = json_mode ? cJSON_AddArrayToObject(json_output, "words") : NULL;
++  char hex_message[1024] = {0};
++  size_t hex_offset = 0;
++  for (i = mw1; i <= mw2; i++) {
++    if (!json_mode) {
++      verbprintf(0, " %08x", phaseptr[i]);
++    }
++    else {
++      cJSON_AddItemToArray(words, cJSON_CreateNumber(phaseptr[i]));
++      if (hex_offset + 10 < sizeof(hex_message))
++        hex_offset += snprintf(hex_message + hex_offset, sizeof(hex_message) - hex_offset,
++                               "%s%08x", hex_offset ? " " : "", phaseptr[i]);
++    }
++  }
+   if (!json_mode) {
+     verbprintf(0, "\n");
+@@ -931,6 +945,6 @@
+   }
+   else {
+-    cJSON_AddStringToObject(json_output, "demod_name", "flex_unknown");
+-    cJSON_AddStringToObject(json_output, "message", json_temp);
++    cJSON_AddStringToObject(json_output, "demod_name", "flex_unknown");
++    cJSON_AddStringToObject(json_output, "message", hex_message);
+     fprintf(stdout, "%s\n", cJSON_PrintUnformatted(json_output));
+     cJSON_Delete(json_output);
+diff --git a/demod_flex_next.c b/demod_flex_next.c
+--- a/demod_flex_next.c
++++ b/demod_flex_next.c
+@@ -620,6 +620,7 @@
+ // Implemented bierviltje code from ticket: https://github.com/EliasOenal/multimon-ng/issues/123# 
+         if(flex_groupmessage == 1) {
+-                int endpoint = flex->GroupHandler.GroupCodes[flex_groupbit][CAPCODES_INDEX];
+-                for(int g = 1; g <= endpoint;g++)
++                int endpoint = flex->GroupHandler.GroupCodes[flex_groupbit][CAPCODES_INDEX];
++                verbprintf(0, "GROUP_COUNT=%d|", endpoint);
++                for(int g = 1; g <= endpoint;g++)
+                 {
+                         verbprintf(1, "FLEX Group message output: Groupbit: %i Total Capcodes; %i; index %i; Capcode: [%010" PRId64 "]\n", flex_groupbit, endpoint, g, flex->GroupHandler.GroupCodes[flex_groupbit][g]);

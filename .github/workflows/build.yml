@@ -34,6 +34,9 @@ jobs:
           uvx ruff check receiver/
           uvx ruff format --check receiver/
 
+      - name: Decoder contract tests
+        run: PYTHONPATH=receiver/src python3 -m unittest discover -s receiver/tests -v
+
   build-receiver:
     strategy:
       matrix:

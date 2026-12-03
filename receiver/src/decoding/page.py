@@ -9,5 +9,5 @@ class ParsedPage:
     baud: int | None
     recipient: str
     content: str
-    content_type: str  # 'alpha', 'numeric', or 'tone'
+    content_type: str  # 'alpha', 'numeric', 'skyper', 'tone', 'binary', or 'unknown'
     metadata: dict = field(default_factory=dict)

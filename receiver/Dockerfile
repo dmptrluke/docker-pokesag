@@ -8,8 +8,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp
+COPY multimon-ng-output.patch /tmp/multimon-ng-output.patch
 RUN git clone --branch 1.4.1 --depth 1 https://github.com/EliasOenal/multimon-ng.git \
     && cd multimon-ng \
+    && git apply /tmp/multimon-ng-output.patch \
     && mkdir build \
     && cd build \
     && cmake .. \

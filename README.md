@@ -92,6 +92,15 @@ Here is an example configuration for typical New Zealand paging frequencies:
 
 The receiver will refuse to start if `channels.json` is missing or invalid.
 
+## Decoder completeness
+
+The receiver preserves the emitted decoder record and protocol metadata in
+each page's JSON metadata. Set `DISCARD_SPAM=false` to retain all supported
+emitted pages; `POCSAG_PARTIAL=true` additionally requests partial POCSAG
+decodes from multimon-ng (off by default). See
+[decoder contracts and verification](docs/decoder-contracts.md) for output
+formats, limitations, and regression tests.
+
 ## Tooltips
 
 If you have a `tooltips.json` file, you can mount it into the **web** container to enable tooltip annotations on recognised codes in page messages. This file is optional - if not provided, the tooltip system is silently disabled.

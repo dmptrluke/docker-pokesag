@@ -27,6 +27,7 @@ DB_PASS = _env.str('DB_PASS', 'pokesag')
 DB_PORT = _env.int('DB_PORT', 5432)
 
 DISCARD_SPAM = _env.bool('DISCARD_SPAM', False)
+POCSAG_PARTIAL = _env.bool('POCSAG_PARTIAL', False)
 RTL_DEVICE_SERIAL = _env.str('RTL_DEVICE_SERIAL', '')
 
 # When set, every raw multimon-ng stdout line is appended to
